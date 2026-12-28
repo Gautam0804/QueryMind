@@ -12,11 +12,22 @@ import authRouter from './routes/auth';
 import { getSchemaTables } from './services/schema';
 
 const app = express();
-const port = Number(process.env.PORT ?? 4000);
+
+const port = Number(process.env.PORT) || 4000;
+const host = '0.0.0.0';
+
 const frontendUrl =
   process.env.FRONTEND_URL ?? 'http://localhost:3000';
 
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error('Invalid PORT environment variable.');
+}
+
 app.disable('x-powered-by');
+
+// ==========================================
+// MIDDLEWARE
+// ==========================================
 
 app.use(
   cors({
@@ -28,30 +39,42 @@ app.use(
 app.use(express.json({ limit: '10kb' }));
 app.use(cookieParser());
 
-// Authentication
-app.use('/api/auth', authRouter);
+// ==========================================
+// HEALTH CHECK
+// ==========================================
 
-// General health check
 app.get('/api/health', (_req, res) => {
-  res.json({
+  res.status(200).json({
     status: 'ok',
     service: 'QueryMind API',
   });
 });
 
-// Database health check
+// ==========================================
+// AUTHENTICATION
+// ==========================================
+
+app.use('/api/auth', authRouter);
+
+// ==========================================
+// DATABASE HEALTH CHECK
+// ==========================================
+
 app.get('/api/db-health', async (_req, res) => {
   try {
     await pool.query('SELECT 1 AS connected');
 
-    return res.json({
+    res.json({
       status: 'ok',
       database: 'connected',
     });
   } catch (error) {
-    console.error('[DB Health] Connection failed:', error);
+    console.error(
+      '[DB Health] Connection failed:',
+      error instanceof Error ? error.message : error,
+    );
 
-    return res.status(503).json({
+    res.status(503).json({
       status: 'error',
       database: 'unavailable',
       message: 'Database connection failed.',
@@ -59,34 +82,49 @@ app.get('/api/db-health', async (_req, res) => {
   }
 });
 
-// Database schema
+// ==========================================
+// DATABASE SCHEMA
+// ==========================================
+
 app.get('/api/schema', async (_req, res) => {
   try {
     const tables = await getSchemaTables();
 
-    return res.json({ tables });
+    res.json({ tables });
   } catch (error) {
-    console.error('[Schema] Failed to retrieve schema:', error);
+    console.error(
+      '[Schema] Failed to retrieve schema:',
+      error instanceof Error ? error.message : error,
+    );
 
-    return res.status(503).json({
+    res.status(503).json({
       error: 'Unable to retrieve database schema.',
     });
   }
 });
 
-// Application routes
+// ==========================================
+// APPLICATION ROUTES
+// ==========================================
+
 app.use('/api/analytics', analyticsRouter);
 app.use('/api/query-history', queryHistoryRouter);
 app.use('/api/query', queryRouter);
 
-// 404 handler
+// ==========================================
+// 404 HANDLER
+// ==========================================
+
 app.use((_req, res) => {
   res.status(404).json({
     error: 'Route not found.',
   });
 });
 
-// Global error handler
+// ==========================================
+// GLOBAL ERROR HANDLER
+// ==========================================
+
 app.use(
   (
     err: unknown,
@@ -101,30 +139,52 @@ app.use(
 
     if (res.headersSent) return;
 
-    return res.status(500).json({
+    res.status(500).json({
       error: 'Internal server error.',
     });
   },
 );
 
-const server = app.listen(port, () => {
-  console.log(`QueryMind API running on port ${port}`);
+// ==========================================
+// SERVER START
+// ==========================================
+
+const server = app.listen(port, host, () => {
+  console.log(
+    `QueryMind API running on ${host}:${port}`,
+  );
 });
+
+server.on('error', (error) => {
+  console.error('[QueryMind] Server startup error:', error);
+  process.exit(1);
+});
+
+// ==========================================
+// GRACEFUL SHUTDOWN
+// ==========================================
 
 let shuttingDown = false;
 
 async function shutdown() {
   if (shuttingDown) return;
+
   shuttingDown = true;
 
-  server.close(async () => {
+  console.log('[QueryMind] Shutting down server...');
+
+  server.close(async (error) => {
+    if (error) {
+      console.error('[QueryMind] Server shutdown error:', error);
+    }
+
     await Promise.allSettled([
       pool.end(),
       historyPool.end(),
       authPool.end(),
     ]);
 
-    process.exit(0);
+    process.exit(error ? 1 : 0);
   });
 }
 

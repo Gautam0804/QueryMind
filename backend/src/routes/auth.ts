@@ -28,9 +28,7 @@ const sessionCookie = 'querymind_session';
 const stateCookie = 'querymind_oauth_state';
 const sessionMaxAge = 7 * 24 * 60 * 60 * 1000;
 
-// Production frontend and backend use different domains.
-// SameSite=None allows cross-site requests; Secure requires HTTPS.
-const sessionCookieOptions = {
+const cookieOptions = {
   httpOnly: true,
   secure: isProduction,
   sameSite: (isProduction ? 'none' : 'lax') as 'none' | 'lax',
@@ -50,11 +48,12 @@ function createSessionToken(userId: string) {
   );
 }
 
+// Start Google OAuth
 router.get('/google', (_req: Request, res: Response) => {
   const state = randomBytes(32).toString('hex');
 
   res.cookie(stateCookie, state, {
-    ...sessionCookieOptions,
+    ...cookieOptions,
     maxAge: 10 * 60 * 1000,
   });
 
@@ -67,18 +66,29 @@ router.get('/google', (_req: Request, res: Response) => {
   return res.redirect(url);
 });
 
+// Google OAuth callback
 router.get('/google/callback', async (req: Request, res: Response) => {
   const code = req.query.code;
   const returnedState = req.query.state;
   const savedState = req.cookies?.[stateCookie];
 
-  res.clearCookie(stateCookie, sessionCookieOptions);
+  // Safe diagnostics: never log actual state or cookie values.
+  console.log('[OAuth Debug]', {
+    codeReceived: typeof code === 'string',
+    returnedStateReceived: typeof returnedState === 'string',
+    savedStateReceived: typeof savedState === 'string',
+    returnedStateLength:
+      typeof returnedState === 'string' ? returnedState.length : 0,
+    savedStateLength:
+      typeof savedState === 'string' ? savedState.length : 0,
+  });
 
   if (
     typeof code !== 'string' ||
     typeof returnedState !== 'string' ||
     typeof savedState !== 'string'
   ) {
+    res.clearCookie(stateCookie, cookieOptions);
     return res.status(400).send('Invalid Google authentication response.');
   }
 
@@ -89,8 +99,11 @@ router.get('/google/callback', async (req: Request, res: Response) => {
     expected.length !== received.length ||
     !timingSafeEqual(expected, received)
   ) {
+    res.clearCookie(stateCookie, cookieOptions);
     return res.status(400).send('Invalid OAuth state.');
   }
+
+  res.clearCookie(stateCookie, cookieOptions);
 
   try {
     const { tokens } = await google.getToken(code);
@@ -143,7 +156,7 @@ router.get('/google/callback', async (req: Request, res: Response) => {
     const token = createSessionToken(userId);
 
     res.cookie(sessionCookie, token, {
-      ...sessionCookieOptions,
+      ...cookieOptions,
       maxAge: sessionMaxAge,
     });
 
@@ -160,6 +173,7 @@ router.get('/google/callback', async (req: Request, res: Response) => {
   }
 });
 
+// Get current authenticated user
 router.get('/me', async (req: Request, res: Response) => {
   const token = req.cookies?.[sessionCookie];
 
@@ -186,19 +200,20 @@ router.get('/me', async (req: Request, res: Response) => {
     );
 
     if (!result.rows[0]) {
-      res.clearCookie(sessionCookie, sessionCookieOptions);
+      res.clearCookie(sessionCookie, cookieOptions);
       return res.status(401).json({ error: 'User not found.' });
     }
 
     return res.json({ user: result.rows[0] });
   } catch {
-    res.clearCookie(sessionCookie, sessionCookieOptions);
+    res.clearCookie(sessionCookie, cookieOptions);
     return res.status(401).json({ error: 'Session expired or invalid.' });
   }
 });
 
+// Logout
 router.post('/logout', (_req: Request, res: Response) => {
-  res.clearCookie(sessionCookie, sessionCookieOptions);
+  res.clearCookie(sessionCookie, cookieOptions);
   return res.json({ success: true });
 });
 

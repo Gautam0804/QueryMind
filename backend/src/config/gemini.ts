@@ -18,7 +18,7 @@ export const gemini = new GoogleGenAI({
 });
 
 export const CHAT_MODEL =
-  process.env.GEMINI_MODEL ?? 'gemini-2.5-flash';
+  process.env.GEMINI_MODEL ?? 'gemini-3.5-flash-lite';
 
 export const EMBEDDING_MODEL =
   process.env.GEMINI_EMBEDDING_MODEL ?? 'gemini-embedding-001';
